@@ -1,33 +1,17 @@
 package tools
 
-import "fmt"
+import (
+	"context"
+	"strings"
+)
 
-func init() {
-	Register(Tool{
-		Name: "extract_text",
-		Run:  extractText,
-	})
+func extractText(_ context.Context, input map[string]any) (map[string]any, error) {
+	text, err := String(input, "text", 60000)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"text": strings.Join(strings.Fields(text), " ")}, nil
 }
-
-func extractText(input map[string]interface{}) (map[string]interface{}, error) {
-
-	memory, ok := input["memory"].(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("memory not found")
-	}
-
-	fetch, ok := memory["fetch_url"].(map[string]interface{})
-	if !ok {
-		return nil, fmt.Errorf("fetch_url output not found")
-	}
-
-	text, ok := fetch["text"].(string)
-	if !ok {
-		return nil, fmt.Errorf("text not found in fetch_url")
-	}
-
-	// For now just return the same text
-	return map[string]interface{}{
-		"text": text,
-	}, nil
+func init() {
+	Register(Tool{"extract_text", "Normalize whitespace in supplied text", []string{"text"}, extractText})
 }

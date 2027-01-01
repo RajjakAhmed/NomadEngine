@@ -1,95 +1,39 @@
 package planner
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
-
 	"github.com/RajjakAhmed/NomadEngine/internal/llm"
 	"github.com/RajjakAhmed/NomadEngine/internal/tools"
+	"os"
+	"strings"
 )
 
-func LLMPlan(goal string, client *llm.GeminiClient) ([]PlannedStep, error) {
-
-	// ----------------------------
-	// Get tool metadata
-	// ----------------------------
-
-	toolList := tools.ListTools()
-
-	toolDescriptions := ""
-
-	for _, t := range toolList {
-		toolDescriptions += fmt.Sprintf("%s: %s\n", t.Name, t.Description)
+func LLMPlan(ctx context.Context, goal string, client *llm.GeminiClient) ([]PlannedStep, error) {
+	var descriptions strings.Builder
+	for _, t := range tools.ListTools() {
+		if t.Name == "web_search" && os.Getenv("BRAVE_SEARCH_API_KEY") == "" {
+			continue
+		}
+		fmt.Fprintf(&descriptions, "%s: %s; required inputs: %s\n", t.Name, t.Description, strings.Join(t.Required, ", "))
 	}
-
-	// ----------------------------
-	// Build prompt
-	// ----------------------------
-
-	prompt := fmt.Sprintf(`
-You are a workflow planning AI.
-
-Convert the user goal into workflow steps.
-
-Goal:
-%s
-
-Available tools:
-%s
-
-Rules:
-- Use only the tools listed above
-- Each step must contain "action" and "input"
-- Return ONLY valid JSON
-- Do NOT include explanations
-
-Example format:
-
-[
-  {
-    "action": "web_search",
-    "input": {"query": "fintech startups"}
-  },
-  {
-    "action": "summarize_text",
-    "input": {"text": "search results"}
-  }
-]
-`, goal, toolDescriptions)
-
-	// ----------------------------
-	// Call Gemini
-	// ----------------------------
-
-	resp, err := client.Generate(prompt)
+	prompt := fmt.Sprintf("Convert the user goal into a JSON array of 1-12 executable steps. Only use listed tools. Each step has action and input. Use exact string references $step.1.text, $step.2.summary, etc to earlier outputs, with 1-based step indices. Never invent search results, URLs or user data. Return [] if unsupported. No markdown.\nTools:\n%s\nOutput fields: fetch_url text,url; extract_text text; web_search text,url,results; summarize_text summary; generate_email email; export_csv csv,filename.\nGoal: %s", descriptions.String(), goal)
+	reply, err := client.Generate(ctx, prompt, true)
 	if err != nil {
 		return nil, err
 	}
-
-	// ----------------------------
-	// Clean markdown (LLMs often wrap JSON)
-	// ----------------------------
-
-	resp = strings.TrimSpace(resp)
-	resp = strings.TrimPrefix(resp, "```json")
-	resp = strings.TrimPrefix(resp, "```")
-	resp = strings.TrimSuffix(resp, "```")
-
-	// ----------------------------
-	// Parse JSON
-	// ----------------------------
-
 	var steps []PlannedStep
-
-	err = json.Unmarshal([]byte(resp), &steps)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse LLM JSON: %v\nresponse: %s", err, resp)
+	if err = json.Unmarshal([]byte(reply), &steps); err != nil {
+		return nil, fmt.Errorf("AI returned invalid plan JSON")
 	}
-
-	if len(steps) == 0 {
-		return nil, fmt.Errorf("LLM returned empty workflow")
+	if err = Validate(steps); err != nil {
+		return nil, err
 	}
-
+	for _, s := range steps {
+		if s.Action == "web_search" && os.Getenv("BRAVE_SEARCH_API_KEY") == "" {
+			return nil, fmt.Errorf("web search is not configured")
+		}
+	}
 	return steps, nil
 }

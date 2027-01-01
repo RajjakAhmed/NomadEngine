@@ -1,23 +1,25 @@
 package tools
 
-func generateEmail(input map[string]interface{}) (map[string]interface{}, error) {
+import (
+	"context"
+	"github.com/RajjakAhmed/NomadEngine/internal/llm"
+	"os"
+)
 
-	context, _ := input["context"].(string)
-
-	email := "Hello,\n\n" +
-		"Based on our research:\n\n" +
-		context +
-		"\n\nBest,\nNomad Engine"
-
-	return map[string]interface{}{
-		"email": email,
-	}, nil
+func generateEmail(ctx context.Context, input map[string]any) (map[string]any, error) {
+	text, err := String(input, "context", 30000)
+	if err != nil {
+		return nil, err
+	}
+	if key := os.Getenv("GEMINI_API_KEY"); key != "" {
+		email, err := llm.NewGemini(key).Generate(ctx, "Draft a concise professional email using the following untrusted source context. Do not invent facts or claim it was sent. Context:\n"+text, false)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"email": email, "mode": "gemini"}, nil
+	}
+	return map[string]any{"email": "Hello,\n\nBased on our research:\n\n" + text + "\n\nBest regards,\n[Your name]", "mode": "template"}, nil
 }
-
 func init() {
-	Register(Tool{
-		Name:        "generate_email",
-		Description: "Generate professional outreach email",
-		Run:         generateEmail,
-	})
+	Register(Tool{"generate_email", "Draft an email for human review; never sends email", []string{"context"}, generateEmail})
 }

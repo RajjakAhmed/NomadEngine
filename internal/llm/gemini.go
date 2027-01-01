@@ -2,117 +2,86 @@ package llm
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"regexp"
+	"time"
 )
 
 type GeminiClient struct {
 	APIKey string
+	Model  string
 }
 
 func NewGemini(apiKey string) *GeminiClient {
-	return &GeminiClient{
-		APIKey: apiKey,
+	model := os.Getenv("GEMINI_MODEL")
+	if model == "" {
+		model = "gemini-2.5-flash"
 	}
+	return &GeminiClient{APIKey: apiKey, Model: model}
 }
 
-func (g *GeminiClient) Generate(prompt string) (string, error) {
+var modelName = regexp.MustCompile("^[a-zA-Z0-9._-]+$")
 
-	url := fmt.Sprintf(
-		"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=%s",
-		g.APIKey,
-	)
-
-	body := map[string]interface{}{
-		"contents": []map[string]interface{}{
-			{
-				"parts": []map[string]string{
-					{"text": prompt},
-				},
-			},
-		},
+func (g *GeminiClient) Generate(ctx context.Context, prompt string, structured bool) (string, error) {
+	if g.APIKey == "" || !modelName.MatchString(g.Model) {
+		return "", fmt.Errorf("Gemini is not configured")
 	}
-
-	jsonBody, err := json.Marshal(body)
+	config := map[string]any{"maxOutputTokens": 4096}
+	if structured {
+		config["responseMimeType"] = "application/json"
+	}
+	data, err := json.Marshal(map[string]any{"contents": []any{map[string]any{"parts": []any{map[string]string{"text": prompt}}}}, "generationConfig": config})
 	if err != nil {
 		return "", err
 	}
-
-	resp, err := http.Post(url, "application/json", bytes.NewBuffer(jsonBody))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://generativelanguage.googleapis.com/v1beta/models/"+g.Model+":generateContent", bytes.NewReader(data))
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(resp.Body)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-goog-api-key", g.APIKey)
+	client := &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("Gemini request failed")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return "", fmt.Errorf("Gemini returned HTTP %d", res.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 1024*1024+1))
 	if err != nil {
 		return "", err
 	}
-
-	fmt.Println("Gemini raw response:")
-	fmt.Println(string(respBody))
-
-	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("gemini API error: %s", string(respBody))
+	if len(raw) > 1024*1024 {
+		return "", fmt.Errorf("Gemini response too large")
 	}
-
-	var result map[string]interface{}
-	err = json.Unmarshal(respBody, &result)
-	if err != nil {
-		return "", err
+	var payload struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
 	}
-
-	candidatesRaw, ok := result["candidates"]
-	if !ok {
-		return "", fmt.Errorf("gemini response missing candidates")
+	if err = json.Unmarshal(raw, &payload); err != nil {
+		return "", fmt.Errorf("invalid Gemini response")
 	}
-
-	candidates, ok := candidatesRaw.([]interface{})
-	if !ok || len(candidates) == 0 {
-		return "", fmt.Errorf("invalid candidates format")
+	if len(payload.Candidates) == 0 {
+		return "", fmt.Errorf("Gemini returned no candidates")
 	}
-
-	firstCandidate, ok := candidates[0].(map[string]interface{})
-	if !ok {
-		return "", fmt.Errorf("invalid candidate structure")
+	text := ""
+	for _, part := range payload.Candidates[0].Content.Parts {
+		text += part.Text
 	}
-
-	contentRaw, ok := firstCandidate["content"]
-	if !ok {
-		return "", fmt.Errorf("missing content field")
+	if text == "" {
+		return "", fmt.Errorf("Gemini returned no text")
 	}
-
-	contentMap, ok := contentRaw.(map[string]interface{})
-	if !ok {
-		return "", fmt.Errorf("invalid content structure")
-	}
-
-	partsRaw, ok := contentMap["parts"]
-	if !ok {
-		return "", fmt.Errorf("missing parts field")
-	}
-
-	parts, ok := partsRaw.([]interface{})
-	if !ok || len(parts) == 0 {
-		return "", fmt.Errorf("invalid parts structure")
-	}
-
-	partMap, ok := parts[0].(map[string]interface{})
-	if !ok {
-		return "", fmt.Errorf("invalid part structure")
-	}
-
-	textRaw, ok := partMap["text"]
-	if !ok {
-		return "", fmt.Errorf("missing text field")
-	}
-
-	text, ok := textRaw.(string)
-	if !ok {
-		return "", fmt.Errorf("invalid text format")
-	}
-
 	return text, nil
 }

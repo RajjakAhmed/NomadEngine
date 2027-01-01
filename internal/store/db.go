@@ -2,36 +2,62 @@ package store
 
 import (
 	"context"
+	"embed"
 	"fmt"
-	//"os"	
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var DB *pgxpool.Pool
+//go:embed migrations/*.sql
+var migrations embed.FS
 
-func InitDB() error {
-	dsn := "postgres://nomad:secret@localhost:5433/nomad"
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	config, err := pgxpool.ParseConfig(dsn)
+func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
-		return fmt.Errorf("unable to parse config: %w", err)
+		return nil, fmt.Errorf("invalid database configuration")
 	}
-
-	DB, err = pgxpool.NewWithConfig(ctx, config)
+	if err = pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("database unavailable: %w", err)
+	}
+	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("unable to connect to database: %w", err)
+		pool.Close()
+		return nil, err
 	}
-
-	err = DB.Ping(ctx)
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(7425929)"); err == nil {
+		_, err = tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY)")
+	}
+	if err == nil {
+		entries, readErr := migrations.ReadDir("migrations")
+		err = readErr
+		for _, entry := range entries {
+			if err != nil {
+				break
+			}
+			var applied bool
+			err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE name=$1)", entry.Name()).Scan(&applied)
+			if err != nil || applied {
+				continue
+			}
+			var sql []byte
+			sql, err = migrations.ReadFile("migrations/" + entry.Name())
+			if err == nil {
+				_, err = tx.Exec(ctx, string(sql))
+			}
+			if err == nil {
+				_, err = tx.Exec(ctx, "INSERT INTO schema_migrations(name) VALUES($1)", entry.Name())
+			}
+		}
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
 	if err != nil {
-		return fmt.Errorf("database ping failed: %w", err)
+		_ = tx.Rollback(ctx)
+		defer pool.Close()
+		return nil, fmt.Errorf("migration failed: %w", err)
 	}
-
-	fmt.Println("✅ Connected to Nomad PostgreSQL")
-	return nil
+	return pool, nil
 }
