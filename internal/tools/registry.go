@@ -1,36 +1,47 @@
 package tools
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+)
 
 type Tool struct {
-	Name        string
-	Description string
-	Run         func(input map[string]interface{}) (map[string]interface{}, error)
+	Name, Description string
+	Required          []string
+	Run               func(context.Context, map[string]any) (map[string]any, error)
 }
 
-var registry = make(map[string]Tool)
+var registry = map[string]Tool{}
 
-func Register(tool Tool) {
-	registry[tool.Name] = tool
-}
-
-func Execute(name string, input map[string]interface{}) (map[string]interface{}, error) {
-
-	tool, exists := registry[name]
-	if !exists {
-		return nil, fmt.Errorf("tool not found: %s", name)
-	}
-
-	return tool.Run(input)
-}
-
+func Register(t Tool)                 { registry[t.Name] = t }
+func Lookup(name string) (Tool, bool) { t, ok := registry[name]; return t, ok }
 func ListTools() []Tool {
-
-	var tools []Tool
-
+	out := make([]Tool, 0, len(registry))
 	for _, t := range registry {
-		tools = append(tools, t)
+		out = append(out, t)
 	}
-
-	return tools
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+func Execute(ctx context.Context, name string, input map[string]any) (map[string]any, error) {
+	t, ok := Lookup(name)
+	if !ok {
+		return nil, fmt.Errorf("unknown tool %s", name)
+	}
+	for _, k := range t.Required {
+		if input[k] == nil {
+			return nil, fmt.Errorf("missing input: %s", k)
+		}
+	}
+	return t.Run(ctx, input)
+}
+func String(input map[string]any, key string, max int) (string, error) {
+	s, ok := input[key].(string)
+	s = strings.TrimSpace(s)
+	if !ok || s == "" || len(s) > max {
+		return "", fmt.Errorf("%s must be nonempty text, maximum %d bytes", key, max)
+	}
+	return s, nil
 }

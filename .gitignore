@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+/server
+/nomad
+*.test
+*.out
+export.csv

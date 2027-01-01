@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nomad Engine — Workflow Studio</title>
+<link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
+</head>
+<body>
+<header class="topbar"><div class="brand"><span class="brand-mark" aria-hidden="true">N</span><div><strong>NOMAD<span class="accent">.</span></strong><small>ENGINE / WORKFLOW STUDIO</small></div></div><div class="connection"><span class="dot" id="status-dot"></span><span id="connection-status">Disconnected</span><button id="disconnect" class="quiet" hidden>Disconnect</button></div></header>
+<main>
+<section class="login" id="login"><div class="login-copy"><span class="kicker">PRIVATE WORKSPACE</span><h1>Connect to your engine.</h1><p>Enter the access token from your server configuration to manage workflows.</p></div><form id="login-form"><label for="token">Access token</label><div class="input-row"><input id="token" type="password" autocomplete="off" required placeholder="Your NOMAD_TOKEN"><button type="submit">Connect</button></div></form></section>
+<div id="workspace" hidden>
+<div class="heading"><div><span class="kicker">WORKSPACE</span><h1>Workflow studio</h1><p>Turn a goal into a plan. Review it, then execute.</p></div><button id="refresh" class="quiet">Refresh</button></div>
+<div class="stats"><article><span>Total workflows</span><strong id="total">0</strong></article><article><span>Completed</span><strong id="completed">0</strong></article><article><span>Running</span><strong id="running">0</strong></article><article><span>Failed / cancelled</span><strong id="failed">0</strong></article></div>
+<div class="layout"><aside class="panel"><div class="panel-head"><h2>Workflows</h2><span id="history-count" class="muted">0</span></div><div id="history" class="history"></div></aside>
+<section class="main-column"><article class="panel compose"><div class="panel-head"><h2>New workflow</h2><span class="pill">Plan first</span></div><form id="goal-form"><label for="goal">What do you want to accomplish?</label><textarea id="goal" maxlength="12000" required placeholder="Summarize a public website and draft an outreach email…"></textarea><div class="examples"><button type="button" id="example" class="quiet">Use offline example</button><button type="submit" id="generate">Generate plan</button></div></form><p class="hint">Without a Gemini key, use <code>Summarize: text</code>, <code>Draft email: context</code>, or a public HTTPS URL.</p></article>
+<article class="panel detail" id="detail" hidden><div class="panel-head"><div><span class="kicker">WORKFLOW</span><h2 id="detail-title"></h2></div><span id="detail-status" class="pill"></span></div><div class="progress-track"><div id="progress" role="progressbar" aria-label="Workflow progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div><div class="detail-actions"><span id="step-count" class="muted"></span><div><button id="execute">Approve & execute</button><button id="cancel" class="quiet" hidden>Cancel execution</button></div></div><p id="workflow-error" class="error" hidden></p><div id="steps" class="steps"></div><details class="attempts"><summary>Execution attempts</summary><div id="attempts"></div></details></article></section>
+</div></div>
+<p id="notice" role="status" aria-live="polite" class="notice"></p>
+</main>
+<footer>Nomad Engine <span>·</span> self-hosted workflow orchestration</footer>
+</body></html>

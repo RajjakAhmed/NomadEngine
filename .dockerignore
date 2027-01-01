@@ -1,0 +1,7 @@
+.git
+.env
+.env.*
+server
+nomad
+*.out
+*.test
